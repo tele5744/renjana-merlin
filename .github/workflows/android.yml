@@ -79,3 +79,52 @@ jobs:
       with:
         name: app-release
         path: app/build/outputs/apk/release/*.apk
+
+  # MERLIN: self-test — the user asked us to test before claiming it
+  # works. Runs the debug APK on an x86_64 emulator (API 34), launches
+  # Renjana's MainActivity, and FAILS if the app is not running or a
+  # FATAL EXCEPTION for com.fesu.renjana appears in logcat. This only
+  # proves the host app launches without crashing; it does NOT prove a
+  # guest app renders on a real phone (Pine's arm64 native lib does not
+  # load on x86_64, so guest launching is not exercised here).
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+        cache: gradle
+
+    - name: Install Android SDK packages
+      run: |
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+    - name: Grant execute permission for gradlew
+      run: chmod +x gradlew
+
+    - name: Build Debug APK
+      run: ./gradlew assembleDebug --stacktrace
+
+    - name: Emulator smoke test
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        arch: x86_64
+        target: google_apis
+        disable-animations: true
+        emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+        script: |
+          ls app/build/outputs/apk/debug/
+          adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
+          adb shell am start -n com.fesu.renjana/com.fesu.renjana.ui.MainActivity
+          sleep 25
+          adb shell pidof com.fesu.renjana || (echo "SMOKE TEST FAILED: app process not running"; adb logcat -d | tail -n 200; exit 1)
+          if adb logcat -d | grep -q "FATAL EXCEPTION"; then echo "SMOKE TEST FAILED: FATAL EXCEPTION in logcat"; adb logcat -d | grep -A 30 "FATAL EXCEPTION" | head -n 120; exit 1; fi
+          echo "SMOKE TEST PASSED: Renjana launched and stayed alive with no FATAL EXCEPTION"
