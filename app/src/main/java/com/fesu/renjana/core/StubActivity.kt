@@ -435,35 +435,18 @@ abstract class StubActivity : Activity() {
 
         } catch (e: Exception) {
             RenjanaLog.e(TAG, "Failed to launch guest $guestClassName: ${e.message}", e)
-            // Black-screen fix (2026-12-05): previously this failed
-            // silently — finish() with no message, leaving the user
-            // staring at a black window. Fall back to opening the real
-            // app directly (no isolation) instead of a black screen —
-            // e.g. Gmail's launcher class was not found in its APKs
-            // (ClassNotFoundException), so virtual launch cannot work.
-            val directLaunched = try {
-                val launchIntent = packageManager.getLaunchIntentForPackage(
-                    packageName
-                )?.apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
-                if (launchIntent != null) {
-                    startActivity(launchIntent)
-                    android.widget.Toast.makeText(
-                        this,
-                        "Virtual launch failed, opened app directly (no isolation): ${e.message ?: "unknown error"}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                    true
-                } else false
-            } catch (_: Throwable) { false }
-            if (!directLaunched) {
-                try {
-                    android.widget.Toast.makeText(
-                        this,
-                        "Could not start $guestClassName: ${e.message ?: "unknown error"}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                } catch (_: Throwable) {}
-            }
+            // Correction (2026-12-05): NEVER fall back to opening the
+            // real app directly — Renjana is a virtual phone (like
+            // Virtual Master / Vamos); the guest must run INSIDE the
+            // container from its imported APK copy. Opening the real
+            // Gmail defeats the whole point. Show the reason and finish.
+            try {
+                android.widget.Toast.makeText(
+                    this,
+                    "Could not start $guestClassName in virtual phone: ${e.message ?: "unknown error"}",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            } catch (_: Throwable) {}
             finish()
         }
     }

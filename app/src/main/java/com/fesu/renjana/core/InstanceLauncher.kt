@@ -40,10 +40,10 @@ internal fun launchInstanceGateFailure(appCount: Int): LaunchResult.Failure? = w
  *    Provides storage isolation, GMS account virtualization, and hook-based
  *    interception. This is the primary launch path for virtualized instances.
  *
- * 2. getLaunchIntentForPackage() — FALLBACK (NO isolation)
- *    Direct Intent launch via system PackageManager. Only used when Pine is
- *    unavailable (e.g. on devices where Pine cannot initialize). The guest app
- *    runs natively with zero isolation — virtualization features are disabled.
+ * 2. No direct-launch fallback (2026-12-05 correction):
+ *    getLaunchIntentForPackage() opens the REAL app on the real phone —
+ *    that is not virtualization and is never used. If the stub launch
+ *    fails, launch fails with a clear message instead.
  *
  * WrapperActivity (the old Strategy 2) is deprecated and no longer used.
  */
@@ -145,10 +145,19 @@ class InstanceLauncher(private val context: Context) {
                     } catch (_: Throwable) {}
                 }
 
+                // Import into the virtual phone (2026-12-05): copy the
+                // installed app's APKs (base + ALL split APKs) into the
+                // instance's own storage, and launch from that copy.
+                // Loading the guest from /data/app directly left
+                // Gmail's launcher class unfound (ClassNotFoundException)
+                // because its code split was not in the dex path.
+                // The virtual phone must own its imported copy — never
+                // open the real app on the real phone.
+                val importedApkPath = importGuestApks(packageName, instance.dataPath)
                 val launchData = InstanceLaunchData(
                     instance = instance,
                     packageName = packageName,
-                    apkPath = targetApkPath,
+                    apkPath = importedApkPath ?: targetApkPath,
                     appName = appEntry?.appName ?: instance.appName
                 )
 
@@ -167,23 +176,14 @@ class InstanceLauncher(private val context: Context) {
                 if (launched) {
                     RenjanaLog.i(TAG, "StubActivity launch succeeded for ${launchData.packageName}")
                 } else {
-                    // Strategy 2: Fallback — direct intent launch (NO isolation)
-                    RenjanaLog.w(TAG, "StubActivity launch unavailable, falling back to direct launch (no isolation)")
-                    val fallbackLaunched = tryDirectLaunch(launchData.packageName)
-                    if (fallbackLaunched) {
-                        RenjanaLog.i(TAG, "Direct launch succeeded for ${launchData.packageName} (no isolation)")
-                        CoroutineScope(Dispatchers.IO).launch {
-                            try {
-                                instanceManager.updateInstanceUsage(instanceId, System.currentTimeMillis(), true)
-                            } catch (e: Exception) {
-                                RenjanaLog.e(TAG, "Failed to update usage: ${e.message}")
-                            }
-                        }
-                        return@withContext LaunchResult.FallbackNoIsolation("Pine unavailable — running without isolation")
-                    } else {
-                        RenjanaLog.e(TAG, "All launch strategies failed for ${launchData.packageName}")
-                        return@withContext LaunchResult.Failure("All launch strategies failed for ${launchData.packageName}")
-                    }
+                    // Correction (2026-12-05): NO direct-launch fallback.
+                    // Renjana is a virtual phone — opening the real app
+                    // on the real phone is not a fallback, it is the
+                    // wrong product. Fail with a clear message instead.
+                    RenjanaLog.e(TAG, "StubActivity launch failed for ${launchData.packageName} — not opening the real app")
+                    return@withContext LaunchResult.Failure(
+                        "Could not start ${launchData.packageName} inside the virtual phone. Try removing and re-adding the app to the instance."
+                    )
                 }
 
                 // Update lastUsed in background
@@ -203,6 +203,48 @@ class InstanceLauncher(private val context: Context) {
                 RenjanaLog.e(TAG, "launchApp failed: ${e.message}")
                 LaunchResult.Failure(e.message ?: "Unknown error")
             }
+        }
+    }
+
+    /**
+     * Import a guest app into the virtual phone: copy the installed app's
+     * APK files (base + every split APK from PackageManager) into the
+     * instance's own storage under `<instanceDataPath>/packages/<pkg>/apk/`.
+     *
+     * The virtual phone owns this copy — the guest classloader loads from
+     * it, so all of the app's code splits are present in the dex path
+     * (this is what was missing for Gmail: its launcher class was not in
+     * base.apk + config splits alone). Returns the copied base.apk path,
+     * or null if the copy failed (caller falls back to the installed path).
+     */
+    private fun importGuestApks(packageName: String, instanceDataPath: String): String? {
+        return try {
+            val ai = context.packageManager.getApplicationInfo(packageName, 0)
+            val sources = (listOfNotNull(ai.sourceDir, ai.publicSourceDir) +
+                (ai.splitSourceDirs?.toList().orEmpty()) +
+                (ai.splitPublicSourceDirs?.toList().orEmpty()))
+                .distinct().filter { java.io.File(it).exists() }
+            if (sources.isEmpty()) return null
+            val destDir = java.io.File(instanceDataPath, "packages/$packageName/apk").apply { mkdirs() }
+            var copiedBase: String? = null
+            for (src in sources) {
+                val srcFile = java.io.File(src)
+                val dest = java.io.File(destDir, srcFile.name)
+                // Copy only when missing or size changed (idempotent).
+                if (!dest.exists() || dest.length() != srcFile.length()) {
+                    srcFile.copyTo(dest, overwrite = true)
+                }
+                if (srcFile.name == "base.apk") copiedBase = dest.absolutePath
+            }
+            if (copiedBase == null) {
+                // No base.apk among sources (unusual) — use the first copy.
+                copiedBase = java.io.File(destDir, java.io.File(sources.first()).name).absolutePath
+            }
+            RenjanaLog.i(TAG, "Imported ${sources.size} APK(s) for $packageName into virtual phone: $destDir")
+            copiedBase
+        } catch (e: Throwable) {
+            RenjanaLog.w(TAG, "Failed to import APKs for $packageName into virtual phone: ${e.message}")
+            null
         }
     }
 
@@ -281,28 +323,7 @@ class InstanceLauncher(private val context: Context) {
         }
     }
 
-    /**
-     * Fallback: Direct launch via system PackageManager.
-     * Uses getLaunchIntentForPackage() — same as tapping the app icon.
-     * Provides NO isolation. Only used when Pine/StubActivity path is unavailable.
-     * Returns false if app is not installed or has no launcher activity.
-     */
-    private fun tryDirectLaunch(packageName: String): Boolean {
-        return try {
-            val pm = context.packageManager
-            val launchIntent = pm.getLaunchIntentForPackage(packageName)
-                ?: return false
-
-            launchIntent.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            }
-
-            context.startActivity(launchIntent)
-            true
-        } catch (e: Throwable) {
-            RenjanaLog.e(TAG, "tryDirectLaunch failed for $packageName: ${e.message}")
-            false
-        }
-    }
+    // tryDirectLaunch removed (2026-12-05): opening the real app via
+    // getLaunchIntentForPackage() is not virtualization — Renjana is a
+    // virtual phone, the guest must run inside it from its imported copy.
 }
