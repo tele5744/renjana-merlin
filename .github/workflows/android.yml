@@ -56,7 +56,10 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: renjana-merlin-debug-apk
-        path: app/build/outputs/apk/debug/app-debug.apk
+        # MERLIN: ABI splits are enabled in app/build.gradle, so
+        # assembleDebug produces app-arm64-v8a-debug.apk etc., not
+        # app-debug.apk — use a glob to upload all split APKs.
+        path: app/build/outputs/apk/debug/*.apk
         if-no-files-found: error
         retention-days: 30
 
@@ -69,4 +72,4 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: app-release
-        path: app/build/outputs/apk/release/app-release-unsigned.apk
+        path: app/build/outputs/apk/release/*.apk
