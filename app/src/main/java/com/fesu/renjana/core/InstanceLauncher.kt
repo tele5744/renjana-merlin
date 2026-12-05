@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import com.fesu.renjana.RenjanaApplication
 import com.fesu.renjana.models.Instance
 import com.fesu.renjana.utils.RenjanaLog
@@ -125,6 +126,23 @@ class InstanceLauncher(private val context: Context) {
                     return@withContext LaunchResult.Failure(
                         "This is a MIUI system app and needs Xiaomi/MIUI framework, which is not on this ${Build.MANUFACTURER} phone. Try a non-MIUI app instead."
                     )
+                }
+
+                // Black-screen fix (2026-12-05): Gmail is a GMS-first app —
+                // with GMS virtualization OFF (the default) the container
+                // reports Play Services as missing and blocks the GMS
+                // broker bind, so Gmail has no account/auth and its window
+                // never renders. Warn instead of leaving a black screen;
+                // launch still proceeds (the guest may show its sign-in UI).
+                if (packageName == "com.google.android.gm" && !instance.config.enableGms) {
+                    RenjanaLog.w(TAG, "Launching Gmail with GMS disabled — Play Services will appear missing")
+                    try {
+                        Toast.makeText(
+                            context,
+                            "Gmail needs Google Play Services: enable GMS in this instance's Config and assign a Google account, or it may stay blank.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } catch (_: Throwable) {}
                 }
 
                 val launchData = InstanceLaunchData(

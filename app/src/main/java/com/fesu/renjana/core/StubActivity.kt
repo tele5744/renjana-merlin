@@ -133,6 +133,12 @@ abstract class StubActivity : Activity() {
     private var onCreateMethod: Method? = null
     private var onStartMethod: Method? = null
     private var onResumeMethod: Method? = null
+    // Black-screen fix (2026-12-05): AppCompatActivity guests (Gmail,
+    // Chrome, most modern apps) do their UI/fragment resume work in
+    // onPostCreate/onPostResume. These were never delegated, so the
+    // guest's UI never finished resuming and the stub stayed black.
+    private var onPostCreateMethod: Method? = null
+    private var onPostResumeMethod: Method? = null
     private var onPauseMethod: Method? = null
     private var onStopMethod: Method? = null
     private var onDestroyMethod: Method? = null
@@ -417,6 +423,16 @@ abstract class StubActivity : Activity() {
 
         } catch (e: Exception) {
             RenjanaLog.e(TAG, "Failed to launch guest $guestClassName: ${e.message}", e)
+            // Black-screen fix (2026-12-05): previously this failed
+            // silently — finish() with no message, leaving the user
+            // staring at a black window. Show the reason on screen.
+            try {
+                android.widget.Toast.makeText(
+                    this,
+                    "Could not start $guestClassName: ${e.message ?: "unknown error"}",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            } catch (_: Throwable) {}
             finish()
         }
     }
@@ -773,6 +789,8 @@ abstract class StubActivity : Activity() {
         onCreateMethod = safeMethod(guestClass, "onCreate", Bundle::class.java)
         onStartMethod = safeMethod(guestClass, "onStart")
         onResumeMethod = safeMethod(guestClass, "onResume")
+        onPostCreateMethod = safeMethod(guestClass, "onPostCreate", Bundle::class.java)
+        onPostResumeMethod = safeMethod(guestClass, "onPostResume")
         onPauseMethod = safeMethod(guestClass, "onPause")
         onStopMethod = safeMethod(guestClass, "onStop")
         onDestroyMethod = safeMethod(guestClass, "onDestroy")
@@ -863,6 +881,23 @@ abstract class StubActivity : Activity() {
         reportStateToService(InstanceNotificationManager.ACTION_OPEN_INSTANCE)
         try { onResumeMethod?.invoke(guestActivity) } catch (e: Exception) {
             RenjanaLog.w(TAG, "Guest onResume failed: ${e.message}")
+        }
+    }
+
+    // Black-screen fix (2026-12-05): delegate onPostCreate/onPostResume.
+    // AppCompatActivity guests install their delegate and resume their
+    // fragments here — without this the guest window stays black.
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        try { onPostCreateMethod?.invoke(guestActivity, savedInstanceState) } catch (e: Exception) {
+            RenjanaLog.w(TAG, "Guest onPostCreate failed: ${e.message}")
+        }
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        try { onPostResumeMethod?.invoke(guestActivity) } catch (e: Exception) {
+            RenjanaLog.w(TAG, "Guest onPostResume failed: ${e.message}")
         }
     }
 

@@ -14,8 +14,11 @@
     </style>
 
     <!-- Stub Activity Theme - inherits from AppCompat to provide all AppCompat/Material attributes -->
+    <!-- Black-screen fix (2026-12-05): the stub window showed pure black
+         (background_dark) while the guest was loading, and stayed black
+         when the guest never rendered. White is the neutral loading colour. -->
     <style name="Theme.Renjana.Stub" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:windowBackground">@android:color/background_dark</item>
+        <item name="android:windowBackground">@android:color/white</item>
         <item name="android:windowNoTitle">true</item>
         <item name="windowActionBar">false</item>
     </style>
