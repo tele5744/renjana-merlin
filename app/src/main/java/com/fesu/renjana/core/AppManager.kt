@@ -17,14 +17,15 @@ class AppManager(private val context: Context) {
         try {
             val pm = context.packageManager
             val packages = pm.getInstalledPackages(PackageManager.GET_META_DATA)
-            packages.filter { (it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0 }
+            packages.filter { it.applicationInfo != null && (it.applicationInfo!!.flags and ApplicationInfo.FLAG_SYSTEM) == 0 }
                 .map { pkg ->
+                    val ai = pkg.applicationInfo!!
                     AppInfo(
                         packageName = pkg.packageName,
-                        appName = pkg.applicationInfo.loadLabel(pm).toString(),
+                        appName = ai.loadLabel(pm).toString(),
                         versionName = pkg.versionName ?: "1.0",
                         versionCode = if (android.os.Build.VERSION.SDK_INT >= 28) pkg.longVersionCode.toInt() else @Suppress("DEPRECATION") pkg.versionCode,
-                        apkPath = pkg.applicationInfo.sourceDir,
+                        apkPath = ai.sourceDir,
                         iconPath = null,
                         installedDate = pkg.firstInstallTime,
                         updatedDate = pkg.lastUpdateTime
