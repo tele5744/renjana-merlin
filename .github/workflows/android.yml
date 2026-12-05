@@ -1,0 +1,70 @@
+name: Android CI
+
+# MERLIN: added push to main so a push builds an APK automatically.
+# Original was workflow_dispatch only.
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build type'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+          - both
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+        cache: gradle
+
+    # MERLIN: Android SDK 36 is required for compileSdk/targetSdk 36.
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v3
+
+    - name: Accept SDK licences
+      run: |
+        yes | sdkmanager --licenses || true
+        sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
+
+    - name: Grant execute permission for gradlew
+      run: chmod +x gradlew
+
+    - name: Build Debug APK
+      # On push, always build debug. On dispatch, respect build_type.
+      if: ${{ github.event_name == 'push' || github.event.inputs.build_type == 'debug' || github.event.inputs.build_type == 'both' }}
+      run: ./gradlew assembleDebug --stacktrace
+
+    - name: Upload Debug APK
+      if: ${{ github.event_name == 'push' || github.event.inputs.build_type == 'debug' || github.event.inputs.build_type == 'both' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: renjana-merlin-debug-apk
+        path: app/build/outputs/apk/debug/app-debug.apk
+        if-no-files-found: error
+        retention-days: 30
+
+    - name: Build Release APK
+      if: ${{ github.event.inputs.build_type == 'release' || github.event.inputs.build_type == 'both' }}
+      run: ./gradlew assembleRelease
+
+    - name: Upload Release APK
+      if: ${{ github.event.inputs.build_type == 'release' || github.event.inputs.build_type == 'both' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: app-release
+        path: app/build/outputs/apk/release/app-release-unsigned.apk
