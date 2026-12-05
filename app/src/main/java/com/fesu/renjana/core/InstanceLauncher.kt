@@ -3,6 +3,7 @@ package com.fesu.renjana.core
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import com.fesu.renjana.RenjanaApplication
 import com.fesu.renjana.models.Instance
 import com.fesu.renjana.utils.RenjanaLog
@@ -109,6 +110,21 @@ class InstanceLauncher(private val context: Context) {
                 if (targetApkPath.isNullOrBlank()) {
                     RenjanaLog.e(TAG, "App $packageName has empty apkPath in instance $instanceId — cannot launch")
                     return@withContext LaunchResult.Failure("App APK path not found. Try removing and re-adding the app.")
+                }
+
+                // Crash fix (2026-12-05, vivo V2254): MIUI system apps
+                // (e.g. com.miui.gallery) crash on non-MIUI devices with
+                // NoClassDefFoundError: miui.cloud.os.SystemProperties —
+                // the MIUI framework jars do not exist on vivo / other
+                // non-Xiaomi phones. Block the launch with a clear
+                // message instead of letting the guest crash.
+                if (packageName.startsWith("com.miui.") &&
+                    !Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)
+                ) {
+                    RenjanaLog.e(TAG, "MIUI app $packageName cannot run on ${Build.MANUFACTURER} — MIUI framework missing")
+                    return@withContext LaunchResult.Failure(
+                        "This is a MIUI system app and needs Xiaomi/MIUI framework, which is not on this ${Build.MANUFACTURER} phone. Try a non-MIUI app instead."
+                    )
                 }
 
                 val launchData = InstanceLaunchData(
