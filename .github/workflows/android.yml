@@ -33,13 +33,15 @@ jobs:
         cache: gradle
 
     # MERLIN: Android SDK 36 is required for compileSdk/targetSdk 36.
-    - name: Set up Android SDK
-      uses: android-actions/setup-android@v3
-
-    - name: Accept SDK licences
+    # NOTE: android-actions/setup-android@v3 was removed — it tries to
+    # install the obsolete SDK package "tools" and fails with exit code 1.
+    # ubuntu-latest already has an Android SDK; just install the packages
+    # this project needs with sdkmanager directly.
+    - name: Install Android SDK packages
       run: |
-        yes | sdkmanager --licenses || true
-        sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
+        echo "ANDROID_HOME=$ANDROID_HOME"
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
