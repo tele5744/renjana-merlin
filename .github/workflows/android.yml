@@ -51,15 +51,21 @@ jobs:
       if: ${{ github.event_name == 'push' || github.event.inputs.build_type == 'debug' || github.event.inputs.build_type == 'both' }}
       run: ./gradlew assembleDebug --stacktrace
 
+    # MERLIN: ABI splits produce app-arm64-v8a-debug.apk etc. — rename
+    # the arm64 APK to one fixed name so the file name never changes
+    # between updates: renjana-merlin-debug.apk
+    - name: Rename Debug APK to fixed name
+      if: ${{ github.event_name == 'push' || github.event.inputs.build_type == 'debug' || github.event.inputs.build_type == 'both' }}
+      run: |
+        ls app/build/outputs/apk/debug/
+        cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk app/build/outputs/apk/debug/renjana-merlin-debug.apk
+
     - name: Upload Debug APK
       if: ${{ github.event_name == 'push' || github.event.inputs.build_type == 'debug' || github.event.inputs.build_type == 'both' }}
       uses: actions/upload-artifact@v4
       with:
         name: renjana-merlin-debug-apk
-        # MERLIN: ABI splits are enabled in app/build.gradle, so
-        # assembleDebug produces app-arm64-v8a-debug.apk etc., not
-        # app-debug.apk — use a glob to upload all split APKs.
-        path: app/build/outputs/apk/debug/*.apk
+        path: app/build/outputs/apk/debug/renjana-merlin-debug.apk
         if-no-files-found: error
         retention-days: 30
 
