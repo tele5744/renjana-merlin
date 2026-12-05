@@ -18,7 +18,14 @@ class VirtualClassLoader(
     private val optimizedDir: File,
     private val guestPackageName: String? = null,
     private val nativeLibDir: String? = null,
-    parent: ClassLoader? = null
+    parent: ClassLoader? = null,
+    // Crash fix (2026-12-05): Gmail's launcher activity
+    // com.google.android.gm.ConversationListActivityGmail was not found
+    // in base.apk + config splits — its code lives in a split APK that
+    // is not a sibling of the copied apkPath. Callers pass the installed
+    // app's real split paths (from PackageManager) here so they are
+    // included in the dex path.
+    private val extraApkPaths: List<String> = emptyList()
 ) : ClassLoader(parent ?: ClassLoader.getSystemClassLoader()) {
 
     private val dexClassLoader: DexClassLoader
@@ -46,7 +53,8 @@ class VirtualClassLoader(
         }
     }
 
-    private val allApkPaths: List<String> = resolveAllApkPaths(apkPath)
+    private val allApkPaths: List<String> =
+        (resolveAllApkPaths(apkPath) + extraApkPaths.filter { File(it).exists() }).distinct()
 
     init {
         // Create optimized directory for this instance

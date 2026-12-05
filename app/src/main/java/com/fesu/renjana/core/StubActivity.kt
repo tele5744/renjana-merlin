@@ -270,13 +270,25 @@ abstract class StubActivity : Activity() {
             // can't be dlopen'ed straight from the zip, so extract them once into
             // the instance dir (idempotent across launches).
             val guestNativeLibDir = resolveGuestNativeLibDir(apkPath, packageName, effectiveDataPath)
+            // Crash fix (2026-12-05): include the installed app's real
+            // split APKs (sourceDir + splitSourceDirs from PackageManager),
+            // not just siblings of apkPath — Gmail's launcher activity
+            // class was missing from base + config splits alone.
+            val installedSplitPaths: List<String> = try {
+                val ai = packageManager.getApplicationInfo(packageName, 0)
+                (listOfNotNull(ai.sourceDir, ai.publicSourceDir) +
+                    (ai.splitSourceDirs?.toList().orEmpty()) +
+                    (ai.splitPublicSourceDirs?.toList().orEmpty()))
+                    .distinct().filter { java.io.File(it).exists() }
+            } catch (_: Throwable) { emptyList() }
             virtualClassLoader = VirtualClassLoader(
                 apkPath = apkPath,
                 instanceId = instanceId,
                 optimizedDir = optimizedDir,
                 guestPackageName = packageName,
                 nativeLibDir = guestNativeLibDir,
-                parent = classLoader
+                parent = classLoader,
+                extraApkPaths = installedSplitPaths
             )
 
             // Serve the guest's merged Resources through the VirtualContext — guest
@@ -425,14 +437,33 @@ abstract class StubActivity : Activity() {
             RenjanaLog.e(TAG, "Failed to launch guest $guestClassName: ${e.message}", e)
             // Black-screen fix (2026-12-05): previously this failed
             // silently — finish() with no message, leaving the user
-            // staring at a black window. Show the reason on screen.
-            try {
-                android.widget.Toast.makeText(
-                    this,
-                    "Could not start $guestClassName: ${e.message ?: "unknown error"}",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-            } catch (_: Throwable) {}
+            // staring at a black window. Fall back to opening the real
+            // app directly (no isolation) instead of a black screen —
+            // e.g. Gmail's launcher class was not found in its APKs
+            // (ClassNotFoundException), so virtual launch cannot work.
+            val directLaunched = try {
+                val launchIntent = packageManager.getLaunchIntentForPackage(
+                    packageName
+                )?.apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
+                if (launchIntent != null) {
+                    startActivity(launchIntent)
+                    android.widget.Toast.makeText(
+                        this,
+                        "Virtual launch failed, opened app directly (no isolation): ${e.message ?: "unknown error"}",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    true
+                } else false
+            } catch (_: Throwable) { false }
+            if (!directLaunched) {
+                try {
+                    android.widget.Toast.makeText(
+                        this,
+                        "Could not start $guestClassName: ${e.message ?: "unknown error"}",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                } catch (_: Throwable) {}
+            }
             finish()
         }
     }
