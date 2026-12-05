@@ -254,19 +254,29 @@ private fun ErrorLogDetailScreen(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceVariant
         ) {
-            SelectionContainer {
-                Text(
-                    text = content,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp
+            // Crash fix (2026-12-05): a crash log is ~200KB / thousands
+            // of lines. Rendering it as ONE Text inside verticalScroll
+            // makes Compose measure it at ~465,651px tall, over its
+            // 262,143px Constraints limit, and the app crashes with
+            // "Can't represent a size of ... in Constraints". Render
+            // one small Text per line in a LazyColumn instead, so no
+            // single item is ever that tall.
+            val lines = remember(content) { content.lines() }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+            ) {
+                items(lines.size) { index ->
+                    Text(
+                        text = lines[index],
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        )
                     )
-                )
+                }
             }
         }
     }

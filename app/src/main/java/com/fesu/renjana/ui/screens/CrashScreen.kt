@@ -163,18 +163,27 @@ fun CrashScreen(
                     shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = crashContent,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp
+                    // Crash fix (2026-12-05): same as ErrorLogScreen —
+                    // one giant Text for the whole report exceeds Compose's
+                    // 262,143px Constraints limit and crashes. Show it as
+                    // one Text per line in a bounded LazyColumn instead.
+                    val lines = remember(crashContent) { crashContent.lines() }
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(400.dp)
+                            .padding(12.dp)
+                    ) {
+                        items(lines.size) { index ->
+                            Text(
+                                text = lines[index],
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
